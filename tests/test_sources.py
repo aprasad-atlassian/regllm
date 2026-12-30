@@ -37,6 +37,35 @@ def test_reads_examples_corpus(examples_dir):
         assert p.text and "---" not in p.text
 
 
+@pytest.mark.parametrize(
+    "row, reason",
+    [
+        ('{"bad":', "invalid JSON"),
+        ("[]", "each provision must be a JSON object"),
+        (json.dumps(make_provision(jurisdiction="us").to_dict()), "jurisdiction"),
+        (json.dumps(make_provision(text="", text_ref="missing.txt").to_dict()), "text_ref"),
+    ],
+)
+def test_jsonl_errors_name_the_physical_line(tmp_path, row, reason):
+    path = tmp_path / "p.jsonl"
+    first = json.dumps(make_provision(provision_id="X 1").to_dict())
+    path.write_text(f"{first}\n\n{row}\n", encoding="utf-8")
+
+    with pytest.raises(SourceError) as caught:
+        list(LocalTextAdapter(tmp_path).provisions())
+
+    assert str(caught.value).startswith(f"{path}:3: ")
+    assert reason in str(caught.value)
+
+
+def test_json_errors_still_name_only_the_file(tmp_path):
+    path = tmp_path / "p.json"
+    path.write_text("[null]", encoding="utf-8")
+    with pytest.raises(SourceError) as caught:
+        list(LocalTextAdapter(tmp_path).provisions())
+    assert str(caught.value) == f"{path}: each provision must be a JSON object"
+
+
 def test_reads_markdown_json_and_jsonl(tmp_path):
     (tmp_path / "a.md").write_text(FRONT.format(pid="X 1", body="A firm shall file."))
     base = json.loads(
@@ -220,7 +249,7 @@ def test_invalid_optional_fields_name_source_file(tmp_path, capsys, field, overr
     path.write_text(json.dumps(make_provision(**overrides).to_dict()) + "\n")
     if overrides.get("text_ref") == "body.txt":
         (corpus / "body.txt").write_text("A firm must report.")
-    with pytest.raises(SourceError, match=rf"bad\.jsonl: .*{field}"):
+    with pytest.raises(SourceError, match=rf"bad\.jsonl:1: .*{field}"):
         list(LocalTextAdapter(corpus).provisions())
 
     assert main(["build", str(corpus), "-o", str(tmp_path / "out")]) == 1
@@ -306,7 +335,7 @@ def test_invalid_utf8_text_ref_target_names_file(tmp_path):
     row = make_provision(provision_id="X 1", text="", text_ref="body.txt").to_dict()
     (tmp_path / "a.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
 
-    with pytest.raises(SourceError, match=r"body\.txt: not valid UTF-8 text .*UTF-8"):
+    with pytest.raises(SourceError, match=r"a\.jsonl:1: .*body\.txt: not valid UTF-8 text .*UTF-8"):
         list(LocalTextAdapter(tmp_path).provisions())
 
 

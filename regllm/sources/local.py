@@ -44,6 +44,26 @@ def _read_utf8(path: Path) -> str:
         ) from exc
 
 
+def _json_rows(text: str, path: Path) -> Iterator[tuple[str, Any]]:
+    if path.suffix.lower() == ".jsonl":
+        for number, line in enumerate(text.split("\n"), start=1):
+            if not line.strip():
+                continue
+            where = f"{path}:{number}"
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise SourceError(f"{where}: invalid JSON ({exc.msg})") from exc
+            yield where, row
+    else:
+        try:
+            loaded = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise SourceError(f"{path}: invalid JSON ({exc.msg})") from exc
+        for row in loaded if isinstance(loaded, list) else [loaded]:
+            yield str(path), row
+
+
 class LocalTextAdapter:
     """Reads plain-text, markdown or JSON provisions from a directory."""
 
@@ -113,7 +133,9 @@ class LocalTextAdapter:
 
     # ------------------------------------------------------------------ helpers
 
-    def _build(self, data: dict[str, Any], path: Path, referenced: set[Path]) -> Provision:
+    def _build(
+        self, data: dict[str, Any], path: Path, referenced: set[Path], where: str
+    ) -> Provision:
         merged = {**self.defaults, **data}
         # YAML front matter can parse a date or datetime into a date/datetime.
         for name in ("retrieved_at", "timestamp"):
@@ -122,22 +144,27 @@ class LocalTextAdapter:
         try:
             provision = Provision.from_dict(merged)
         except SchemaError as exc:
-            raise SourceError(f"{path}: {exc}") from exc
+            raise SourceError(f"{where}: {exc}") from exc
         # Validate field types before resolving a path or replacing missing text.
         if not provision.text and provision.text_ref:
-            target = self._resolve_ref(provision.text_ref, path)
-            provision.text = _read_utf8(target).strip()
+            target = self._resolve_ref(provision.text_ref, path, where)
+            try:
+                provision.text = _read_utf8(target).strip()
+            except SourceError as exc:
+                if path.suffix.lower() != ".jsonl":
+                    raise
+                raise SourceError(f"{where}: {exc}") from exc
             if not provision.text:
-                raise SourceError(f"{path}: text_ref {provision.text_ref!r} is empty")
+                raise SourceError(f"{where}: text_ref {provision.text_ref!r} is empty")
             referenced.add(target)
         return provision
 
-    def _resolve_ref(self, ref: str, path: Path) -> Path:
+    def _resolve_ref(self, ref: str, path: Path, where: str) -> Path:
         target = (path.parent / ref).resolve()
         if not target.is_relative_to(self.root.resolve()):
-            raise SourceError(f"{path}: text_ref {ref!r} points outside {self.root}")
+            raise SourceError(f"{where}: text_ref {ref!r} points outside {self.root}")
         if not target.is_file():
-            raise SourceError(f"{path}: text_ref {ref!r} not found")
+            raise SourceError(f"{where}: text_ref {ref!r} not found")
         return target
 
     def _from_text_file(self, path: Path, referenced: set[Path]) -> Provision:
@@ -169,19 +196,10 @@ class LocalTextAdapter:
                 )
             if front_matter_text is None or isinstance(front_matter_text, str):
                 meta["text"] = body_text
-        return self._build(meta, path, referenced)
+        return self._build(meta, path, referenced, str(path))
 
     def _from_json_file(self, path: Path, referenced: set[Path]) -> Iterator[Provision]:
-        text = _read_utf8(path)
-        try:
-            if path.suffix.lower() == ".jsonl":
-                rows = [json.loads(line) for line in text.splitlines() if line.strip()]
-            else:
-                loaded = json.loads(text)
-                rows = loaded if isinstance(loaded, list) else [loaded]
-        except json.JSONDecodeError as exc:
-            raise SourceError(f"{path}: invalid JSON ({exc.msg})") from exc
-        for row in rows:
+        for where, row in _json_rows(_read_utf8(path), path):
             if not isinstance(row, dict):
-                raise SourceError(f"{path}: each provision must be a JSON object")
-            yield self._build(row, path, referenced)
+                raise SourceError(f"{where}: each provision must be a JSON object")
+            yield self._build(row, path, referenced, where)
