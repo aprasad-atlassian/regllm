@@ -504,6 +504,17 @@ def build(
     the optional model step. Imported provenance is verified, never rewritten.
     """
     config = config or BuildConfig()
+    templates = config.templates.templates
+    if (
+        record_source is None
+        and config.crosswalk_path is None
+        and templates
+        and set(templates) <= {"xj_compare", "xj_gap"}
+    ):
+        raise ValueError(
+            f"--templates {','.join(templates)} requires a crosswalk: "
+            "pass --crosswalk FILE or add another template"
+        )
     provisions = load_provisions(adapters)
     if not provisions:
         raise EmptyOutputError("no provisions found in the given sources")

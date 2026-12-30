@@ -235,6 +235,40 @@ def test_cli_build_rejects_non_positive_max_items(examples_dir, tmp_path, capsys
     assert not (out / "records.jsonl").exists()
 
 
+@pytest.mark.parametrize("templates", ["xj_compare", "xj_gap", "xj_compare,xj_gap"])
+def test_cli_build_requires_crosswalk_for_xj_templates(examples_dir, tmp_path, capsys, templates):
+    args = ["build", str(examples_dir), "-o", str(tmp_path), "--templates", templates]
+    assert main(args) == 1
+    assert "--crosswalk" in capsys.readouterr().err
+    assert not (tmp_path / "records.jsonl").exists()
+
+
+def test_cli_build_allows_mixed_templates_without_crosswalk(examples_dir, tmp_path):
+    args = [
+        "build",
+        str(examples_dir),
+        "-o",
+        str(tmp_path),
+        "--templates",
+        "requirement_qa,xj_compare",
+    ]
+    assert main(args) == 0
+    assert read_records(tmp_path / "records.jsonl")
+
+
+def test_xj_templates_require_crosswalk_before_loading_sources():
+    config = BuildConfig(templates=TemplateConfig(templates=("xj_gap",)))
+    with pytest.raises(ValueError, match="--crosswalk"):
+        build([], config)
+
+
+def test_xj_templates_do_not_require_crosswalk_for_imported_records(examples_dir):
+    config = BuildConfig(templates=TemplateConfig(templates=("xj_compare",)))
+    source = SimpleNamespace(iter_records=lambda: iter(()))
+    with pytest.raises(EmptyOutputError, match="no external records"):
+        build([LocalTextAdapter(examples_dir)], config, record_source=source)
+
+
 def test_cli_build_rejects_empty_templates(examples_dir, tmp_path, capsys):
     out = tmp_path / "out"
     assert main(["build", str(examples_dir), "-o", str(out), "--templates", ","]) == 1
