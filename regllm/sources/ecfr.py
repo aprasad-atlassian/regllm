@@ -263,25 +263,35 @@ class EcfrAdapter:
 
     def _from_files(self) -> Iterator[Provision]:
         assert self.path is not None and self.date is not None
-        wanted = {(s.title, s.section or s.part) for s in self.selections}
+        wanted = {
+            (s.title, s.part, s.section): f"{s.title} CFR "
+            + (f"section {s.section}" if s.section else f"part {s.part}")
+            for s in self.selections
+        }
+        missing = dict(wanted)
         found = False
         for file in user_files(self.path, (".xml",)):
             for prov in parse_sections(
                 file.read_bytes(), None, None, self.date, None, None, where=str(file)
             ):
-                if wanted and not self._selected(prov, wanted):
-                    continue
+                if wanted:
+                    title = int(prov.provision_id.split(" ", 1)[0])
+                    section = prov.provision_id.rsplit(" ", 1)[-1]
+                    part = section.split(".", 1)[0]
+                    # One section can satisfy both a part and an exact selection.
+                    keys = (title, part, None), (title, part, section)
+                    if not any(key in wanted for key in keys):
+                        continue
+                    for key in keys:
+                        missing.pop(key, None)
                 found = True
                 yield prov
+        if missing:
+            raise SourceError(
+                f"no eCFR sections found in {self.path} for {', '.join(missing.values())}"
+            )
         if not found:
             raise SourceError(f"no eCFR sections found in {self.path}")
-
-    @staticmethod
-    def _selected(prov: Provision, wanted: set[tuple[int, str]]) -> bool:
-        title = int(prov.provision_id.split(" ", 1)[0])
-        section = prov.provision_id.rsplit(" ", 1)[-1]
-        part = section.split(".", 1)[0]
-        return (title, section) in wanted or (title, part) in wanted
 
     def provisions(self) -> Iterator[Provision]:
         if self.path is not None:

@@ -234,6 +234,31 @@ def test_offline_runs_every_source_from_local_files(fixtures_dir, tmp_path):
     assert len(sg) == 3
 
 
+def test_offline_ecfr_reports_all_unmatched_selections(fixtures_dir):
+    path = fixtures_dir / "ecfr_31_1010_part.xml"
+    adapter = EcfrAdapter(
+        ["title=31,part=1010", "title=31,part=9999", "title=31,section=1010.999"],
+        path=path,
+        date="2026-12-17",
+    )
+    with pytest.raises(SourceError) as caught:
+        list(adapter.provisions())
+    message = str(caught.value)
+    assert str(path) in message
+    assert "31 CFR part 9999" in message
+    assert "31 CFR section 1010.999" in message
+    assert "31 CFR part 1010" not in message
+
+
+def test_offline_ecfr_overlapping_selections_yield_each_section_once(fixtures_dir):
+    adapter = EcfrAdapter(
+        ["title=31,part=1010", "title=31,section=1010.311"],
+        path=fixtures_dir / "ecfr_31_1010_part.xml",
+        date="2026-12-17",
+    )
+    assert [p.provision_id for p in adapter.provisions()] == ["31 CFR 1010.311", "31 CFR 1010.313"]
+
+
 def test_local_file_rules(fixtures_dir):
     with pytest.raises(SourceError, match="--date"):
         EcfrAdapter(path=fixtures_dir / "ecfr_31_1010_part.xml")

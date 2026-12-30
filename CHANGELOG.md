@@ -30,6 +30,7 @@ All notable changes to this project are recorded here.
 
 ### Fixed
 
+- Offline eCFR reads report every `--select` with no matching section in the saved files (#314).
 - `validate` says when it skips the crosswalk check because there are no provisions (#316).
 - `regllm build` rejects source options given without `--source` instead of ignoring them (#315).
 - RecordIndex raises instead of picking the first record when a prompt matches records with different answers (#317).
